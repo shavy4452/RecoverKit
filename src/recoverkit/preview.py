@@ -111,7 +111,7 @@ class MultiFormatPreview(QWidget):
         self.current_path: Path | None = None
         self._pdf_document = None
         self._pdf_search_model = None
-        self._hash_worker = None
+        self._hash_workers = []
         self._player = None
         self._audio_output = None
         self._video_widget = None
@@ -225,7 +225,7 @@ class MultiFormatPreview(QWidget):
             return
         self.current_path = path
         self._stop_media()
-        self.hash_button.setEnabled(True)
+        self.hash_button.setEnabled(not self._hash_workers)
         self.file_title.setText(path.name)
         self.file_status.setText(f"{file_category(path)} · {format_bytes(path.stat().st_size)}")
         self._load_metadata(path)
@@ -532,22 +532,28 @@ class MultiFormatPreview(QWidget):
     def _calculate_hash_async(self):
         if self.current_path is None or not self.current_path.is_file():
             return
+        if self._hash_workers:
+            return
         self.hash_button.setEnabled(False)
         self.hash_button.setText("Hashing…")
-        self._hash_worker = HashWorker(self.current_path, self)
-        self._hash_worker.completed.connect(self._hash_completed)
-        self._hash_worker.start()
+        worker = HashWorker(self.current_path, self)
+        self._hash_workers.append(worker)
+        worker.completed.connect(self._hash_completed)
+        worker.finished.connect(lambda worker=worker: self._hash_finished(worker))
+        worker.start()
 
     def _hash_completed(self, path_text: str, digest: str, error: str):
-        self.hash_button.setEnabled(self.current_path is not None)
-        self.hash_button.setText("Calculate SHA-256")
         if self.current_path is not None and str(self.current_path) == path_text:
             if error:
                 self.file_status.setText(f"Hash failed: {error}")
             else:
                 self.details_page.appendPlainText(f"\nSHA-256: {digest}")
                 self.file_status.setText("SHA-256 calculated")
-        self._hash_worker = None
+    def _hash_finished(self, worker):
+        if worker in self._hash_workers:
+            self._hash_workers.remove(worker)
+        self.hash_button.setEnabled(self.current_path is not None)
+        self.hash_button.setText("Calculate SHA-256")
 
     def calculate_sha256(self) -> str:
         if self.current_path is None:
