@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "recoverkit"
+version = "0.1.0"
+description = "A local Windows deleted-file recovery and file-integrity desktop app"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "RecoverKit Contributors"}]
+dependencies = ["PySide6>=6.7", "Pillow>=10.0"]
+
+[project.scripts]
+recoverkit = "recoverkit.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
