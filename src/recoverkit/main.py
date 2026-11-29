@@ -824,10 +824,19 @@ class RecoverKit(QMainWindow):
             modified = datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M")
             self.results_table.setItem(row, 3, QTableWidgetItem(modified))
         self.results_table.setSortingEnabled(True)
-        self.result_count.setText(f"{len(matches):,} files shown · {len(self._all_result_paths):,} total")
+        if matches:
+            self.result_count.setText(
+                f"Showing {len(matches):,} of {len(self._all_result_paths):,} recovered files"
+            )
+        else:
+            filter_name = "files" if selected_type == "All files" else selected_type.lower()
+            self.result_count.setText(
+                f"No {filter_name} match the current filters · "
+                f"{len(self._all_result_paths):,} files in the destination"
+            )
         self.metric_results.setText(str(len(self._all_result_paths)))
         if not matches:
-            self.preview.clear_preview("No files match this filter")
+            self.preview.clear_preview("No matching files")
 
     def preview_selected_result(self):
         row = self.results_table.currentRow()
