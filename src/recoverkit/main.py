@@ -2,22 +2,22 @@ from __future__ import annotations
 
 import os
 import sys
+from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtGui import QFont, QPixmap
+from PySide6.QtCore import Qt, QThread, Signal, QUrl
+from PySide6.QtGui import QFont, QDesktopServices
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
-    QLabel, QLineEdit, QMainWindow, QMessageBox, QPushButton, QPlainTextEdit,
-    QProgressBar, QTabWidget, QVBoxLayout, QWidget, QSplitter, QSizePolicy,
+    QApplication, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout,
+    QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox,
+    QPushButton, QPlainTextEdit, QProgressBar, QTabWidget, QVBoxLayout,
+    QWidget, QSplitter, QSizePolicy, QTableWidget, QTableWidgetItem,
 )
 
 from .recovery import find_winfr, run_recovery
 from .repair import inspect_file, repair_file
 from .engine import carve, hash_file, find_live, SECTOR_SIZE
-
-from PIL import Image
-from io import BytesIO
+from .preview import MultiFormatPreview, file_category, format_bytes
 
 
 class RecoveryWorker(QThread):
@@ -43,14 +43,13 @@ class RecoveryWorker(QThread):
             self.destination.mkdir(parents=True, exist_ok=True)
             if self.raw_volume is not None:
                 source_path = Path(self.source)
-                if source_path.is_file():
-                    self.output.emit(f"Reading disk image: {source_path}")
-                    data = source_path.read_bytes()
-                else:
+                if not source_path.is_file():
                     raise RuntimeError(
-                        "Raw sector mode currently accepts a disk-image file. "
-                        "Direct physical-volume access is not implemented in this build."
+                        "Raw sector mode accepts a disk-image file in this build. "
+                        "Direct physical-volume scanning is not implemented."
                     )
+                self.output.emit(f"Reading disk image: {source_path}")
+                data = source_path.read_bytes()
                 sectors = len(data) // SECTOR_SIZE
                 self.output.emit(f"Loaded {len(data):,} bytes ({sectors:,} sectors).")
                 live = find_live(data)
@@ -62,8 +61,7 @@ class RecoveryWorker(QThread):
                 self.output.emit(f"Found {len(candidates):,} file candidates.")
                 total = max(len(candidates), 1)
                 for idx, candidate in enumerate(candidates):
-                    suffix = candidate["extension"]
-                    out_path = self.destination / f"recovered_{idx + 1:04d}{suffix}"
+                    out_path = self.destination / f"recovered_{idx + 1:04d}{candidate['extension']}"
                     try:
                         end = candidate.get("end_offset") or (
                             candidate["offset"] + candidate["size_estimate"]
@@ -89,8 +87,7 @@ class RecoveryWorker(QThread):
                         clean = line.rstrip()
                         if clean:
                             self.output.emit(clean)
-                code = process.wait()
-                self.finished_code.emit(code)
+                self.finished_code.emit(process.wait())
         except Exception as exc:
             self.output.emit(f"ERROR: {exc}")
             self.finished_code.emit(1)
@@ -100,18 +97,17 @@ class RecoverKit(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("RecoverKit | Recovery & Repair Studio")
-        self.resize(1220, 860)
-        self.setMinimumSize(980, 700)
+        self.resize(1400, 940)
+        self.setMinimumSize(1120, 760)
         self.worker: RecoveryWorker | None = None
-        self._last_repair_source: Path | None = None
-        self._last_repair_output: Path | None = None
+        self._applying_filter = False
         self._apply_theme()
 
         root = QWidget()
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
-        layout.setContentsMargins(26, 22, 26, 18)
-        layout.setSpacing(16)
+        layout.setContentsMargins(24, 20, 24, 16)
+        layout.setSpacing(14)
 
         header = QHBoxLayout()
         brand = QVBoxLayout()
@@ -134,24 +130,24 @@ class RecoverKit(QMainWindow):
         hero = QFrame()
         hero.setObjectName("hero")
         hero_layout = QHBoxLayout(hero)
-        hero_layout.setContentsMargins(22, 18, 22, 18)
-        hero_copy = QVBoxLayout()
+        hero_layout.setContentsMargins(20, 16, 20, 16)
+        copy = QVBoxLayout()
         hero_title = QLabel("Recover with clarity.")
         hero_title.setObjectName("heroTitle")
         hero_desc = QLabel(
-            "A local Windows workspace for recovering deleted data and checking damaged files. "
-            "Review the source, destination and scan method before starting."
+            "Scan locally, review recovered files before opening them, and inspect damaged files "
+            "without changing the originals."
         )
         hero_desc.setObjectName("heroDesc")
         hero_desc.setWordWrap(True)
-        hero_copy.addWidget(hero_title)
-        hero_copy.addWidget(hero_desc)
-        hero_layout.addLayout(hero_copy, 1)
+        copy.addWidget(hero_title)
+        copy.addWidget(hero_desc)
+        hero_layout.addLayout(copy, 1)
         self.engine_badge = QLabel(
             "WINDOWS FILE RECOVERY  " + ("AVAILABLE" if find_winfr() else "NOT INSTALLED")
         )
         self.engine_badge.setObjectName("engineBadge")
-        hero_layout.addWidget(self.engine_badge, 0, Qt.AlignVCenter)
+        hero_layout.addWidget(self.engine_badge, 0, Qt.AlignmentFlag.AlignVCenter)
         layout.addWidget(hero)
 
         self.tabs = QTabWidget()
@@ -162,8 +158,8 @@ class RecoverKit(QMainWindow):
 
         footer = QLabel(
             "SAFETY NOTE  ·  Stop using a drive as soon as you notice data loss. "
-            "Save recovered files to a different physical drive. Always preserve the original "
-            "when attempting repairs."
+            "Recover to a different physical drive. Previewing is read-only; file health "
+            "indicators are not a guarantee that recovered data is complete."
         )
         footer.setObjectName("footer")
         footer.setWordWrap(True)
@@ -175,14 +171,10 @@ class RecoverKit(QMainWindow):
                 background: #0a1020; color: #e8edf8;
                 font-family: 'Segoe UI'; font-size: 10pt;
             }
-            QFrame#hero {
-                background: #111d35; border: 1px solid #253b63; border-radius: 15px;
-            }
-            QFrame#panel {
-                background: #101a2e; border: 1px solid #243653; border-radius: 13px;
-            }
+            QFrame#hero { background: #111d35; border: 1px solid #253b63; border-radius: 15px; }
+            QFrame#panel { background: #101a2e; border: 1px solid #243653; border-radius: 13px; }
             QLabel#appTitle { color: #f4f7ff; font-size: 25pt; font-weight: 800; }
-            QLabel#eyebrow { color: #7f9bc7; font-size: 8pt; font-weight: 700; letter-spacing: 1.4px; }
+            QLabel#eyebrow { color: #7f9bc7; font-size: 8pt; font-weight: 700; }
             QLabel#heroTitle { color: #f5f8ff; font-size: 17pt; font-weight: 750; }
             QLabel#heroDesc { color: #9eafcc; font-size: 9.5pt; }
             QLabel#engineBadge {
@@ -191,27 +183,32 @@ class RecoverKit(QMainWindow):
             }
             QLabel#statusText { color: #a9bad5; font-weight: 700; }
             QLabel#statusDot { color: #4ade80; font-size: 15pt; }
-            QLabel#muted { color: #91a2c0; }
+            QLabel#muted, QLabel#sectionDesc { color: #91a2c0; }
             QLabel#fieldLabel { color: #d3def0; font-size: 9pt; font-weight: 700; }
             QLabel#sectionTitle { color: #f1f5ff; font-size: 12pt; font-weight: 750; }
-            QLabel#sectionDesc { color: #8fa2c2; font-size: 9pt; }
             QLabel#metricValue { color: #f5f8ff; font-size: 19pt; font-weight: 800; }
             QLabel#metricLabel { color: #8ea2c2; font-size: 8pt; font-weight: 700; }
             QLabel#footer { color: #788ba9; font-size: 8.5pt; padding: 2px 4px; }
-            QLineEdit, QComboBox, QPlainTextEdit {
+            QLineEdit, QComboBox, QPlainTextEdit, QTableWidget {
                 background: #0b1426; border: 1px solid #2b4063; border-radius: 8px;
-                padding: 10px 11px; color: #edf3ff; selection-background-color: #326fe0;
+                padding: 8px 10px; color: #edf3ff; selection-background-color: #326fe0;
+                gridline-color: #253854;
             }
-            QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus { border: 1px solid #5790ff; }
-            QLineEdit:disabled, QComboBox:disabled { color: #64748b; }
+            QLineEdit:focus, QComboBox:focus, QPlainTextEdit:focus, QTableWidget:focus {
+                border: 1px solid #5790ff;
+            }
             QComboBox::drop-down { border: 0; width: 28px; }
             QComboBox QAbstractItemView {
                 background: #13213a; color: #edf3ff; selection-background-color: #285db7;
-                border: 1px solid #344e78;
             }
+            QHeaderView::section {
+                background: #14233b; color: #aebfda; border: 0;
+                border-bottom: 1px solid #2b4063; padding: 8px; font-weight: 700;
+            }
+            QTableWidget::item { padding: 6px; border-bottom: 1px solid #1b2b43; }
             QPushButton {
                 background: #326fe0; color: white; border: 0; border-radius: 8px;
-                padding: 10px 17px; font-weight: 700; min-height: 20px;
+                padding: 9px 15px; font-weight: 700; min-height: 20px;
             }
             QPushButton:hover { background: #4582f2; }
             QPushButton:pressed { background: #2459bc; }
@@ -220,12 +217,9 @@ class RecoverKit(QMainWindow):
                 background: #17243b; border: 1px solid #344b70; color: #c8d7f0;
             }
             QPushButton#secondary:hover { background: #213451; border-color: #5479b3; }
-            QPushButton#danger {
-                background: #3b1f2b; border: 1px solid #74384a; color: #ffc4cf;
-            }
             QTabWidget::pane { border: 1px solid #243653; border-radius: 12px; top: -1px; }
             QTabBar::tab {
-                background: #0e192c; color: #8397b8; padding: 12px 22px;
+                background: #0e192c; color: #8397b8; padding: 11px 20px;
                 margin-right: 5px; border-top-left-radius: 8px; border-top-right-radius: 8px;
                 font-weight: 700;
             }
@@ -241,8 +235,8 @@ class RecoverKit(QMainWindow):
         frame = QFrame()
         frame.setObjectName("panel")
         box = QVBoxLayout(frame)
-        box.setContentsMargins(18, 16, 18, 18)
-        box.setSpacing(11)
+        box.setContentsMargins(16, 14, 16, 16)
+        box.setSpacing(9)
         heading = QLabel(title)
         heading.setObjectName("sectionTitle")
         box.addWidget(heading)
@@ -257,7 +251,7 @@ class RecoverKit(QMainWindow):
         card = QFrame()
         card.setObjectName("panel")
         box = QVBoxLayout(card)
-        box.setContentsMargins(15, 12, 15, 12)
+        box.setContentsMargins(13, 10, 13, 10)
         value_label = QLabel(value)
         value_label.setObjectName("metricValue")
         label_widget = QLabel(label.upper())
@@ -266,39 +260,51 @@ class RecoverKit(QMainWindow):
         box.addWidget(label_widget)
         return card, value_label
 
+    @staticmethod
+    def field_label(text: str):
+        label = QLabel(text)
+        label.setObjectName("fieldLabel")
+        return label
+
+    @staticmethod
+    def drives():
+        import string
+        return [f"{drive}:" for drive in string.ascii_uppercase if os.path.exists(f"{drive}:\\")]
+
     def make_recovery_tab(self):
         page = QWidget()
         outer = QVBoxLayout(page)
-        outer.setContentsMargins(16, 16, 16, 16)
-        outer.setSpacing(13)
+        outer.setContentsMargins(14, 14, 14, 14)
+        outer.setSpacing(11)
 
         metrics = QHBoxLayout()
-        metrics.setSpacing(10)
-        card, self.metric_mode = self.metric_card("Selected method", "Regular")
-        metrics.addWidget(card, 1)
-        card, self.metric_engine = self.metric_card("Recovery engine", "WinFR")
-        metrics.addWidget(card, 1)
-        card, self.metric_drive = self.metric_card("Source drive", "Not selected")
-        metrics.addWidget(card, 1)
-        card, self.metric_results = self.metric_card("Recovered items", "—")
-        metrics.addWidget(card, 1)
+        for title, value, attr in (
+            ("Selected method", "Regular", "metric_mode"),
+            ("Recovery engine", "WinFR", "metric_engine"),
+            ("Source drive", "Not selected", "metric_drive"),
+            ("Recovered items", "0", "metric_results"),
+        ):
+            card, label = self.metric_card(title, value)
+            setattr(self, attr, label)
+            metrics.addWidget(card, 1)
         outer.addLayout(metrics)
 
-        content = QSplitter(Qt.Horizontal)
+        content = QSplitter(Qt.Orientation.Horizontal)
         content.setChildrenCollapsible(False)
+        content.setHandleWidth(7)
+
         left = QWidget()
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.setSpacing(12)
+        left_layout.setSpacing(10)
 
-        frame, box = self.panel(
+        setup_frame, setup_box = self.panel(
             "Recovery setup",
-            "Choose where data is coming from, how deeply to scan, and where recovered files will be saved."
+            "Choose the source, scan strategy, file filters and a separate output location."
         )
         grid = QGridLayout()
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(10)
-
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(8)
         grid.addWidget(self.field_label("SOURCE DRIVE"), 0, 0, 1, 2)
         self.source = QComboBox()
         self.source.addItems(self.drives())
@@ -326,34 +332,34 @@ class RecoverKit(QMainWindow):
         grid.addWidget(self.filters, 7, 0, 1, 2)
 
         self.destination_hint = QLabel(
-            "For safety, choose a different physical drive from the source."
+            "Choose a different physical drive from the source. The application will check drive letters."
         )
         self.destination_hint.setObjectName("muted")
         self.destination_hint.setWordWrap(True)
         grid.addWidget(self.destination_hint, 8, 0, 1, 2)
-        box.addLayout(grid)
+        setup_box.addLayout(grid)
 
         self.raw_note = QLabel(
-            "RAW IMAGE MODE  ·  Select a disk image file (for example .img or .dd) as the source. "
-            "Direct physical-drive raw scanning is not enabled in this version."
+            "RAW IMAGE MODE · Select a disk image (.img, .dd, .raw or .bin). "
+            "Direct physical-drive carving is not enabled in this build."
         )
         self.raw_note.setObjectName("muted")
         self.raw_note.setWordWrap(True)
         self.raw_note.setVisible(False)
-        box.addWidget(self.raw_note)
+        setup_box.addWidget(self.raw_note)
 
-        action_row = QHBoxLayout()
+        actions = QHBoxLayout()
         self.scan_btn = QPushButton("Start recovery")
         self.scan_btn.clicked.connect(self.start_recovery)
-        action_row.addWidget(self.scan_btn)
-        self.clear_log_btn = QPushButton("Clear activity")
-        self.clear_log_btn.setObjectName("secondary")
-        self.clear_log_btn.clicked.connect(self.log_clear)
-        action_row.addWidget(self.clear_log_btn)
-        box.addLayout(action_row)
-        left_layout.addWidget(frame)
+        actions.addWidget(self.scan_btn)
+        self.refresh_drives_btn = QPushButton("Refresh drives")
+        self.refresh_drives_btn.setObjectName("secondary")
+        self.refresh_drives_btn.clicked.connect(self.refresh_drives)
+        actions.addWidget(self.refresh_drives_btn)
+        setup_box.addLayout(actions)
+        left_layout.addWidget(setup_frame)
 
-        engine_frame, engine_box = self.panel("Engine status", "Requirements and selected scan details.")
+        engine_frame, engine_box = self.panel("Engine status", "Requirements for the selected recovery method.")
         self.winfr_status = QLabel(
             "●  Windows File Recovery detected" if find_winfr()
             else "●  Windows File Recovery not found"
@@ -370,9 +376,72 @@ class RecoverKit(QMainWindow):
         right = QWidget()
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(0, 0, 0, 0)
-        right_layout.setSpacing(12)
+        results_frame, results_box = self.panel(
+            "Recovered files",
+            "Select any result to preview it before opening it in another application."
+        )
+        filter_row = QHBoxLayout()
+        self.result_search = QLineEdit()
+        self.result_search.setPlaceholderText("Search recovered filenames…")
+        self.result_search.textChanged.connect(self.apply_result_filters)
+        filter_row.addWidget(self.result_search, 1)
+        self.result_type = QComboBox()
+        self.result_type.addItems([
+            "All files", "Images", "PDFs", "Videos", "Audio",
+            "Office documents", "Archives", "Text", "Other"
+        ])
+        self.result_type.currentTextChanged.connect(self.apply_result_filters)
+        filter_row.addWidget(self.result_type)
+        self.refresh_results_btn = QPushButton("Refresh")
+        self.refresh_results_btn.setObjectName("secondary")
+        self.refresh_results_btn.clicked.connect(self.refresh_results)
+        filter_row.addWidget(self.refresh_results_btn)
+        self.open_folder_btn = QPushButton("Open folder")
+        self.open_folder_btn.setObjectName("secondary")
+        self.open_folder_btn.clicked.connect(self.open_destination)
+        filter_row.addWidget(self.open_folder_btn)
+        results_box.addLayout(filter_row)
 
-        activity_frame, activity_box = self.panel("Scan activity", "Live messages, engine output and recovery results.")
+        self.result_count = QLabel("No recovered files loaded")
+        self.result_count.setObjectName("muted")
+        results_box.addWidget(self.result_count)
+
+        result_splitter = QSplitter(Qt.Orientation.Horizontal)
+        result_splitter.setChildrenCollapsible(False)
+        self.results_table = QTableWidget(0, 4)
+        self.results_table.setHorizontalHeaderLabels(["Name", "Type", "Size", "Modified"])
+        self.results_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.results_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.results_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.results_table.setAlternatingRowColors(False)
+        self.results_table.verticalHeader().setVisible(False)
+        self.results_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.results_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.results_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        self.results_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.results_table.itemSelectionChanged.connect(self.preview_selected_result)
+        self.results_table.cellDoubleClicked.connect(self.open_selected_external)
+        result_splitter.addWidget(self.results_table)
+
+        preview_container = QWidget()
+        preview_layout = QVBoxLayout(preview_container)
+        preview_layout.setContentsMargins(0, 0, 0, 0)
+        self.preview = MultiFormatPreview()
+        preview_layout.addWidget(self.preview, 1)
+        preview_actions = QHBoxLayout()
+        self.open_file_btn = QPushButton("Open externally")
+        self.open_file_btn.setObjectName("secondary")
+        self.open_file_btn.clicked.connect(self.open_selected_external)
+        preview_actions.addStretch()
+        preview_actions.addWidget(self.open_file_btn)
+        preview_layout.addLayout(preview_actions)
+        result_splitter.addWidget(preview_container)
+        result_splitter.setStretchFactor(0, 5)
+        result_splitter.setStretchFactor(1, 6)
+        results_box.addWidget(result_splitter, 1)
+        right_layout.addWidget(results_frame, 1)
+
+        activity_frame, activity_box = self.panel("Scan activity", "Live engine output and operation messages.")
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
         self.progress.setValue(0)
@@ -380,30 +449,19 @@ class RecoverKit(QMainWindow):
         activity_box.addWidget(self.progress)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
-        self.log.setPlaceholderText("Your scan output will appear here. Start a scan to see live activity.")
-        self.log.setMinimumHeight(250)
-        activity_box.addWidget(self.log, 1)
-        right_layout.addWidget(activity_frame, 3)
-
-        preview_frame, preview_box = self.panel("File preview", "A quick look at the most recently recovered item.")
-        self.preview_label = QLabel("No recovered file selected")
-        self.preview_label.setObjectName("muted")
-        self.preview_label.setAlignment(Qt.AlignCenter)
-        preview_box.addWidget(self.preview_label)
-        self.preview_img = QLabel("PREVIEW")
-        self.preview_img.setAlignment(Qt.AlignCenter)
-        self.preview_img.setMinimumHeight(150)
-        self.preview_img.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        self.preview_img.setStyleSheet(
-            "background:#0a1425;border:1px dashed #30496f;border-radius:9px;color:#7186a7;padding:12px;"
-        )
-        preview_box.addWidget(self.preview_img, 1)
-        right_layout.addWidget(preview_frame, 2)
+        self.log.setPlaceholderText("Scan messages will appear here.")
+        self.log.setMaximumHeight(120)
+        activity_box.addWidget(self.log)
+        self.clear_log_btn = QPushButton("Clear activity")
+        self.clear_log_btn.setObjectName("secondary")
+        self.clear_log_btn.clicked.connect(self.log.clear)
+        activity_box.addWidget(self.clear_log_btn, 0, Qt.AlignmentFlag.AlignRight)
+        right_layout.addWidget(activity_frame)
 
         content.addWidget(left)
         content.addWidget(right)
-        content.setStretchFactor(0, 5)
-        content.setStretchFactor(1, 6)
+        content.setStretchFactor(0, 3)
+        content.setStretchFactor(1, 8)
         outer.addWidget(content, 1)
         self._refresh_recovery_summary()
         return page
@@ -411,18 +469,18 @@ class RecoverKit(QMainWindow):
     def make_repair_tab(self):
         page = QWidget()
         outer = QVBoxLayout(page)
-        outer.setContentsMargins(16, 16, 16, 16)
-        outer.setSpacing(13)
+        outer.setContentsMargins(14, 14, 14, 14)
+        outer.setSpacing(12)
 
         summary = QFrame()
         summary.setObjectName("hero")
         summary_layout = QVBoxLayout(summary)
-        summary_layout.setContentsMargins(18, 15, 18, 15)
+        summary_layout.setContentsMargins(18, 14, 18, 14)
         label = QLabel("Inspect first. Repair a copy.")
         label.setObjectName("heroTitle")
         desc = QLabel(
-            "RecoverKit checks supported file structures and attempts format-aware repair. "
-            "It does not recreate data that has been overwritten or completely lost."
+            "Check file structure, inspect metadata and preview common formats. Repair operations "
+            "write to a separate output file and never overwrite the source."
         )
         desc.setObjectName("heroDesc")
         desc.setWordWrap(True)
@@ -432,23 +490,26 @@ class RecoverKit(QMainWindow):
 
         picker_frame, picker_box = self.panel(
             "Select a file",
-            "Choose a damaged or questionable file to inspect. The source file remains unchanged."
+            "Choose a recovered or damaged file. You can preview it here before deciding to repair."
         )
         row = QHBoxLayout()
         self.repair_path = QLineEdit()
-        self.repair_path.setPlaceholderText("Choose a file to inspect or repair…")
+        self.repair_path.setPlaceholderText("Choose a file to inspect, preview or repair…")
         row.addWidget(self.repair_path, 1)
         browse = QPushButton("Browse files")
         browse.setObjectName("secondary")
         browse.clicked.connect(self.browse_repair)
         row.addWidget(browse)
         picker_box.addLayout(row)
-
         self.file_facts = QLabel("No file selected")
         self.file_facts.setObjectName("muted")
         self.file_facts.setWordWrap(True)
         picker_box.addWidget(self.file_facts)
         actions = QHBoxLayout()
+        self.repair_preview_btn = QPushButton("Preview file")
+        self.repair_preview_btn.setObjectName("secondary")
+        self.repair_preview_btn.clicked.connect(self.preview_repair_file)
+        actions.addWidget(self.repair_preview_btn)
         self.check_btn = QPushButton("Check integrity")
         self.check_btn.clicked.connect(self.check_file)
         actions.addWidget(self.check_btn)
@@ -461,38 +522,27 @@ class RecoverKit(QMainWindow):
 
         result_frame, result_box = self.panel(
             "Inspection & repair report",
-            "Results include the detected status, output path and SHA-256 when a repaired copy is created."
+            "Reports include integrity findings, the output path and SHA-256 for a repaired copy."
         )
         self.repair_status = QLabel("WAITING FOR FILE")
         self.repair_status.setObjectName("engineBadge")
-        result_box.addWidget(self.repair_status, 0, Qt.AlignLeft)
+        result_box.addWidget(self.repair_status, 0, Qt.AlignmentFlag.AlignLeft)
         self.repair_result = QPlainTextEdit()
         self.repair_result.setReadOnly(True)
         self.repair_result.setPlaceholderText("Select a file and run an integrity check or repair.")
-        self.repair_result.setMinimumHeight(210)
+        self.repair_result.setMinimumHeight(230)
         result_box.addWidget(self.repair_result, 1)
         outer.addWidget(result_frame, 1)
 
         supported = QLabel(
-            "FORMAT COVERAGE  ·  JPEG, PNG, BMP, TIFF, GIF, WEBP, PDF, ZIP / Office archives, "
-            "OLE2 legacy Office, MP4 and WAV. Results are best-effort and format-dependent."
+            "PREVIEW SUPPORT · Images, PDF, common audio/video, text and code, DOCX, PPTX, XLSX, "
+            "ZIP/TAR archives, metadata and hex. Codec availability varies by Windows installation."
         )
         supported.setObjectName("footer")
         supported.setWordWrap(True)
         outer.addWidget(supported)
         self.repair_path.textChanged.connect(self._update_file_facts)
         return page
-
-    @staticmethod
-    def field_label(text: str):
-        label = QLabel(text)
-        label.setObjectName("fieldLabel")
-        return label
-
-    @staticmethod
-    def drives():
-        import string
-        return [f"{drive}:" for drive in string.ascii_uppercase if os.path.exists(f"{drive}:\\")]
 
     def _refresh_recovery_summary(self, *_):
         if not hasattr(self, "mode"):
@@ -502,52 +552,55 @@ class RecoverKit(QMainWindow):
         raw = mode.startswith("Raw")
         self.metric_mode.setText("Raw image" if raw else mode)
         self.metric_engine.setText("Built-in carver" if raw else "WinFR")
-        self.metric_drive.setText(source)
+        self.metric_drive.setText("Disk image" if raw else source)
         self.raw_note.setVisible(raw)
         if raw:
             self.scan_detail.setText(
-                "Disk-image signature carving. Choose a disk image in the source field workflow; "
-                "physical drive scanning is disabled here."
+                "Signature-based disk-image carving. Choose an image when you start; "
+                "physical-drive raw scanning is not implemented."
             )
-            self.destination_hint.setText(
-                "Choose a destination with enough free space. Prefer another physical disk."
-            )
+            self.destination_hint.setText("Use a different disk for the output folder.")
             self.scan_btn.setText("Choose image & carve")
         else:
             self.scan_detail.setText(
-                "Uses Microsoft Windows File Recovery. It may require an elevated (Administrator) session."
+                "Uses Microsoft Windows File Recovery. Administrator permissions may be required."
             )
             self.destination_hint.setText(
-                "The destination must be on a different drive from the source. Do not recover to the source."
+                "The destination must be on a different physical drive from the source."
             )
             self.scan_btn.setText("Start recovery")
-        self.scan_btn.setEnabled(True)
+
+    def refresh_drives(self):
+        current = self.source.currentText()
+        self.source.clear()
+        self.source.addItems(self.drives())
+        index = self.source.findText(current)
+        if index >= 0:
+            self.source.setCurrentIndex(index)
+        self.log.appendPlainText("Drive list refreshed.")
 
     def browse_dest(self):
         path = QFileDialog.getExistingDirectory(self, "Choose recovery destination")
         if path:
             self.dest.setText(path)
+            self.refresh_results()
 
     def browse_repair(self):
         path, _ = QFileDialog.getOpenFileName(self, "Select file to inspect")
         if path:
             self.repair_path.setText(path)
 
-    def log_clear(self):
-        self.log.clear()
-        self.metric_results.setText("—")
-
     def start_recovery(self):
         mode = self.mode.currentText()
         raw = mode.startswith("Raw")
         source = self.source.currentText()
         if raw:
-            image_path, _ = QFileDialog.getOpenFileName(
-                self, "Select disk image", "", "Disk images (*.img *.dd *.raw *.bin);;All files (*)"
+            source, _ = QFileDialog.getOpenFileName(
+                self, "Select disk image", "",
+                "Disk images (*.img *.dd *.raw *.bin);;All files (*)"
             )
-            if not image_path:
+            if not source:
                 return
-            source = image_path
 
         destination_text = self.dest.text().strip()
         if not destination_text:
@@ -557,7 +610,7 @@ class RecoverKit(QMainWindow):
         try:
             destination.mkdir(parents=True, exist_ok=True)
             if not destination.is_dir():
-                raise OSError("The destination is not a folder.")
+                raise OSError("The selected destination is not a folder.")
         except OSError as exc:
             QMessageBox.warning(self, "Destination unavailable", str(exc))
             return
@@ -569,7 +622,7 @@ class RecoverKit(QMainWindow):
             if destination.drive.casefold() == source.casefold():
                 QMessageBox.critical(
                     self, "Unsafe destination",
-                    "Choose a destination on a different drive from the source drive."
+                    "Choose a destination on a different drive from the source."
                 )
                 return
             if not find_winfr():
@@ -581,9 +634,9 @@ class RecoverKit(QMainWindow):
             patterns = self.filters.text().split() or ["*.*"]
             selected_mode = mode
         else:
-            if Path(source).resolve() == destination.resolve() or (
-                Path(source).is_file() and destination.resolve().is_relative_to(Path(source).resolve())
-            ):
+            image_path = Path(source).resolve()
+            output_path = destination.resolve()
+            if image_path == output_path or image_path in output_path.parents:
                 QMessageBox.critical(self, "Unsafe destination", "Choose a separate output folder.")
                 return
             patterns = []
@@ -594,13 +647,14 @@ class RecoverKit(QMainWindow):
         self.progress.setRange(0, 100 if raw else 0)
         self.progress.setValue(0)
         self.scan_btn.setEnabled(False)
+        self.refresh_drives_btn.setEnabled(False)
         self.status.setText("Carving image…" if raw else "Scanning…")
         self.status_dot.setStyleSheet("color:#fbbf24;")
-        self.metric_results.setText("Running")
+        self.metric_results.setText("Scanning")
         self.log.appendPlainText(f"Source: {source}")
         self.log.appendPlainText(f"Destination: {destination}")
         self.log.appendPlainText(f"Method: {selected_mode}")
-        self.log.appendPlainText("Starting recovery. Avoid writing to the source media.")
+        self.log.appendPlainText("Scanning. Avoid writing to the source media.")
 
         self.worker = RecoveryWorker(
             source, destination, selected_mode, patterns,
@@ -608,10 +662,14 @@ class RecoverKit(QMainWindow):
         )
         self.worker.output.connect(self.log.appendPlainText)
         self.worker.finished_code.connect(self.recovery_done)
-        self.worker.preview_ready.connect(self.preview_updated)
+        self.worker.preview_ready.connect(self._preview_newly_recovered)
         self.worker.progress.connect(self.progress.setValue)
         self.worker.summary.connect(self._recovery_summary)
         self.worker.start()
+
+    def _preview_newly_recovered(self, path: str):
+        # Keep preview responsive during raw carving; final results are indexed after completion.
+        self.preview.load_file(path)
 
     def _recovery_summary(self, saved: int, failed: int):
         self.metric_results.setText(str(saved))
@@ -619,51 +677,106 @@ class RecoverKit(QMainWindow):
 
     def recovery_done(self, code: int):
         self.scan_btn.setEnabled(True)
+        self.refresh_drives_btn.setEnabled(True)
         self.progress.setVisible(False)
         self.status.setText("Completed" if code == 0 else "Needs attention")
-        self.status_dot.setStyleSheet(
-            "color:#4ade80;" if code == 0 else "color:#fbbf24;"
-        )
-        if self.metric_results.text() == "Running":
-            self.metric_results.setText("Check log")
+        self.status_dot.setStyleSheet("color:#4ade80;" if code == 0 else "color:#fbbf24;")
         self.log.appendPlainText(
-            "\nProcess completed successfully." if code == 0
-            else f"\nProcess exited with code {code}. Review the details above."
+            "\nProcess completed." if code == 0
+            else f"\nProcess exited with code {code}. Review the engine output."
         )
+        self.refresh_results()
 
-    def preview_updated(self, path: str):
-        file_path = Path(path)
-        self.preview_label.setText(file_path.name)
+    def refresh_results(self):
+        destination_text = self.dest.text().strip()
+        if not destination_text:
+            return
+        destination = Path(destination_text)
+        if not destination.is_dir():
+            self.result_count.setText("Destination folder does not exist yet")
+            self.results_table.setRowCount(0)
+            self.metric_results.setText("0")
+            return
         try:
-            with Image.open(file_path) as img:
-                img.thumbnail((520, 340), Image.Resampling.LANCZOS)
-                buffer = BytesIO()
-                img.save(buffer, format="PNG")
-                pixmap = QPixmap()
-                if pixmap.loadFromData(buffer.getvalue()):
-                    self.preview_img.setPixmap(pixmap)
-                    self.preview_img.setText("")
-                    return
-        except Exception:
-            pass
-
-        try:
-            size = file_path.stat().st_size
-            with file_path.open("rb") as stream:
-                header = stream.read(48)
-            details = (
-                f"{file_path.suffix.upper() or 'UNKNOWN'} FILE\n"
-                f"{size:,} bytes\n\n"
-                f"HEADER BYTES\n{header.hex(' ').upper()}"
-            )
-            self.preview_img.setPixmap(QPixmap())
-            self.preview_img.setText(details)
-            self.preview_img.setStyleSheet(
-                "background:#0a1425;border:1px solid #30496f;border-radius:9px;"
-                "color:#9db2d3;padding:18px;font-family:Consolas;font-size:9pt;"
-            )
+            files = [path for path in destination.rglob("*") if path.is_file()]
         except OSError as exc:
-            self.preview_img.setText(f"Preview unavailable\n{exc}")
+            self.log.appendPlainText(f"Could not index output folder: {exc}")
+            return
+
+        self._all_result_paths = sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
+        self.apply_result_filters()
+        self.log.appendPlainText(f"Indexed {len(self._all_result_paths):,} files in {destination}.")
+
+    def apply_result_filters(self, *_):
+        if not hasattr(self, "_all_result_paths"):
+            self._all_result_paths = []
+        query = self.result_search.text().casefold().strip()
+        selected_type = self.result_type.currentText()
+        category_map = {
+            "Images": "Image", "PDFs": "PDF", "Videos": "Video", "Audio": "Audio",
+            "Office documents": "Office", "Archives": "Archive", "Text": "Text", "Other": "Other",
+        }
+        wanted = category_map.get(selected_type)
+        matches = [
+            path for path in self._all_result_paths
+            if query in path.name.casefold()
+            and (wanted is None or file_category(path) == wanted)
+        ]
+
+        self.results_table.setSortingEnabled(False)
+        self.results_table.setRowCount(0)
+        for path in matches:
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            row = self.results_table.rowCount()
+            self.results_table.insertRow(row)
+            name_item = QTableWidgetItem(path.name)
+            name_item.setData(Qt.ItemDataRole.UserRole, str(path))
+            name_item.setToolTip(str(path))
+            self.results_table.setItem(row, 0, name_item)
+            self.results_table.setItem(row, 1, QTableWidgetItem(file_category(path)))
+            size_item = QTableWidgetItem(format_bytes(stat.st_size))
+            size_item.setData(Qt.ItemDataRole.UserRole, stat.st_size)
+            self.results_table.setItem(row, 2, size_item)
+            modified = datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M")
+            self.results_table.setItem(row, 3, QTableWidgetItem(modified))
+        self.results_table.setSortingEnabled(True)
+        self.result_count.setText(f"{len(matches):,} files shown · {len(self._all_result_paths):,} total")
+        self.metric_results.setText(str(len(self._all_result_paths)))
+        if not matches:
+            self.preview.clear_preview("No files match this filter")
+
+    def preview_selected_result(self):
+        row = self.results_table.currentRow()
+        if row < 0:
+            return
+        item = self.results_table.item(row, 0)
+        if item:
+            path = item.data(Qt.ItemDataRole.UserRole)
+            if path:
+                self.preview.load_file(path)
+
+    def selected_result_path(self) -> Path | None:
+        row = self.results_table.currentRow()
+        if row < 0:
+            return None
+        item = self.results_table.item(row, 0)
+        value = item.data(Qt.ItemDataRole.UserRole) if item else None
+        return Path(value) if value else None
+
+    def open_selected_external(self, *_):
+        path = self.selected_result_path()
+        if path and path.is_file():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.resolve())))
+
+    def open_destination(self):
+        path = Path(self.dest.text().strip())
+        if path.is_dir():
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.resolve())))
+        else:
+            QMessageBox.warning(self, "Folder unavailable", "Choose an existing recovery destination.")
 
     def _update_file_facts(self, value: str):
         path = Path(value.strip()) if value.strip() else None
@@ -673,11 +786,28 @@ class RecoverKit(QMainWindow):
         try:
             stat = path.stat()
             self.file_facts.setText(
-                f"{path.name}   ·   {stat.st_size:,} bytes   ·   "
-                f"{stat.st_size / (1024 * 1024):.2f} MB   ·   {path.suffix.upper() or 'NO EXTENSION'}"
+                f"{path.name} · {format_bytes(stat.st_size)} · "
+                f"{stat.st_size:,} bytes · {file_category(path)}"
             )
         except OSError as exc:
             self.file_facts.setText(f"Unable to read file details: {exc}")
+
+    def preview_repair_file(self):
+        path = Path(self.repair_path.text().strip())
+        if not path.is_file():
+            QMessageBox.warning(self, "Select a file", "Choose an existing file first.")
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"RecoverKit Preview · {path.name}")
+        dialog.resize(1050, 760)
+        layout = QVBoxLayout(dialog)
+        viewer = MultiFormatPreview(dialog)
+        viewer.load_file(path)
+        layout.addWidget(viewer)
+        close = QPushButton("Close")
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close, 0, Qt.AlignmentFlag.AlignRight)
+        dialog.exec()
 
     def check_file(self):
         path = Path(self.repair_path.text().strip())
@@ -692,7 +822,7 @@ class RecoverKit(QMainWindow):
             self.repair_status.setText(status_text)
             self.repair_result.appendPlainText(
                 f"FILE: {path}\n"
-                f"SIZE: {size:,} bytes ({size / (1024 * 1024):.2f} MB)\n"
+                f"SIZE: {size:,} bytes ({format_bytes(size)})\n"
                 f"SHA-256: {digest}\n"
                 f"RESULT: {status_text}\n"
                 f"DETAILS: {message}\n"
@@ -729,13 +859,11 @@ class RecoverKit(QMainWindow):
             if ok:
                 digest = hash_file(dest)
                 size = dest.stat().st_size
-                self._last_repair_source = source
-                self._last_repair_output = dest
                 self.repair_status.setText("REPAIRED COPY CREATED")
                 self.repair_result.appendPlainText(
-                    f"OUTPUT: {dest}\nSIZE: {size:,} bytes\nSHA-256: {digest}\n"
-                    f"ENGINE REPORT: {message}\n"
-                    "Note: successful output creation does not guarantee every byte is valid."
+                    f"OUTPUT: {dest}\nSIZE: {size:,} bytes ({format_bytes(size)})\n"
+                    f"SHA-256: {digest}\nENGINE REPORT: {message}\n"
+                    "A created output file does not guarantee that all recovered content is valid."
                 )
             else:
                 self.repair_status.setText("REPAIR NOT POSSIBLE")
