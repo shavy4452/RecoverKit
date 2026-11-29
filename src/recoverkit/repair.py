@@ -3,6 +3,7 @@ from __future__ import annotations
 import struct
 import io
 import re
+import zipfile
 from pathlib import Path
 
 try:
