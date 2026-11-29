@@ -1,75 +1,80 @@
 # RecoverKit
 
-**RecoverKit** is a local Windows desktop front end for deleted-file recovery and safe file-integrity checks. It is designed around a conservative rule: **never write recovered data back to the source drive**.
+**RecoverKit** is a local Windows desktop app for deleted-file recovery and file-integrity checks. It follows a conservative rule: recovered data must never be written to the source drive.
 
-> Recovery is not guaranteed. Deleted data may be permanently lost if it has been overwritten, TRIMmed, encrypted, or damaged. If the drive is physically failing or contains irreplaceable data, stop using it and consider a professional recovery service.
+> Recovery is not guaranteed. Overwritten data, SSD TRIM, encryption, filesystem damage, or physical drive failure can make files unrecoverable. Stop using a drive containing deleted data. For a physically failing or irreplaceable disk, consider professional recovery.
 
-## Features
+## Current features
 
-- Windows desktop UI built with PySide6.
-- Drives are enumerated locally; choose a source volume and a separate destination folder.
-- Launches Microsoft's **Windows File Recovery** (`winfr`) with Regular or Extensive mode and filename/type filters.
-- Streams recovery output into the app.
-- Non-destructive integrity checks for common image files, ZIP/Office Open XML archives, and basic PDF structure.
-- Best-effort image re-encoding and ZIP/Office archive salvage to a new output file. Original files are not modified.
+- PySide6 Windows desktop interface.
+- Uses Microsoft's Windows File Recovery (winfr) for deleted-file recovery.
+- Regular and Extensive recovery modes with filename filters.
+- Integrity checks for common images, ZIP/Office Open XML archives, and basic PDF structure.
+- Best-effort image re-encoding and readable-member ZIP/Office archive salvage to a separate output file.
+- Local processing; no file uploads or telemetry.
 
-## Recovery engine
+## Download the standalone Windows app
 
-RecoverKit does not implement its own NTFS/FAT/exFAT raw-disk recovery engine. It invokes Microsoft's Windows File Recovery utility. Install **Windows File Recovery** from the Microsoft Store before using the recovery tab. `winfr.exe` must be available on PATH (or discoverable by Windows).
+Every push to main triggers a GitHub Actions Windows build and test run.
 
-The Windows File Recovery command syntax and supported modes are controlled by Microsoft and can change. Run RecoverKit on a supported Windows version, and approve elevation if Windows requests it.
+1. Open the repository's Actions tab.
+2. Select the latest successful Build RecoverKit for Windows run.
+3. Under Artifacts, download RecoverKit-Windows-x64.
+4. Extract the ZIP and run RecoverKit.exe.
+
+Pushing a version tag such as v0.1.1 also creates a GitHub Release with the standalone EXE attached.
+
+**Note:** Windows File Recovery is a separate Microsoft component and must be installed from the Microsoft Store. Packaging RecoverKit as one EXE does not bundle Microsoft's recovery engine.
 
 ## Run from source
 
-1. Install Python 3.10 or newer on Windows.
-2. Install Windows File Recovery from Microsoft Store.
-3. Open PowerShell in this repository.
+Requires Python 3.10+ and Windows File Recovery.
 
 ```powershell
 py -3 -m venv .venv
-.\.venv\Scripts\Activate.ps1
+.\\.venv\\Scripts\\Activate.ps1
 python -m pip install --upgrade pip
 pip install -e .
-recoverkit
+python run_recoverkit.py
 ```
 
-## Build a standalone EXE
+## Build locally
 
 ```powershell
-.\.venv\Scripts\Activate.ps1
 pip install pyinstaller
-pyinstaller --noconfirm --clean --windowed --name RecoverKit --collect-all PySide6 --collect-all PIL src\recoverkit\main.py
+pyinstaller --noconfirm --clean --onefile --windowed --name RecoverKit --collect-all PySide6 --collect-all PIL run_recoverkit.py
 ```
 
-The executable will be in `dist\RecoverKit\` (one-folder build). Windows File Recovery remains a separate Microsoft installation.
+The standalone executable is written to dist\\RecoverKit.exe.
 
-## Safety workflow
+## Safe recovery workflow
 
-1. Stop saving, downloading, installing, or copying files to the affected volume immediately.
-2. If possible, disconnect the affected drive until ready to recover.
-3. Connect a different physical drive with enough free space.
-4. Select the affected source volume and the separate destination volume in RecoverKit.
-5. Start with Regular mode for recently deleted files on a healthy NTFS volume. Try Extensive mode if appropriate.
-6. Review recovered output; file names do not guarantee file contents are intact.
+1. Stop saving, downloading, installing, or copying files to the affected volume.
+2. Select the affected source volume.
+3. Choose a destination on a different physical drive.
+4. Try Regular mode first for recently deleted files on a healthy NTFS volume; use Extensive when appropriate.
+5. Review recovered files. A recovered filename does not guarantee the file contents are intact.
 
-**Important:** Do not run CHKDSK with `/f` or `/r` on a volume you are trying to undelete before recovery. Filesystem repairs can alter metadata and reduce recovery chances. For a physically failing drive, image it first using appropriate forensic tooling rather than repeatedly scanning it.
+Do not run CHKDSK with /f or /r before attempting undelete recovery. Filesystem repairs can change metadata and reduce recovery chances.
 
 ## Repair limitations
 
-- Image repair decodes and re-encodes what remains readable. It cannot reconstruct missing pixels.
-- ZIP/Office salvage copies readable members into a new archive. It cannot recreate missing/corrupt members, and a repaired container may still not open in the target application.
-- PDF checking is intentionally basic; there is no PDF reconstruction engine here.
-- Unknown file types are not modified automatically.
-- Always keep the original and work on copies.
+RecoverKit is currently an MVP, not an advanced forensic reconstruction suite.
 
-## Security & privacy
+- Image repair re-decodes and re-encodes readable content; it cannot recreate missing pixels.
+- ZIP/Office salvage copies readable archive members; missing or corrupt members cannot be reconstructed.
+- PDF support is a basic structural check only; there is no PDF reconstruction engine.
+- It does not currently repair video containers, databases, arbitrary binaries, or severely damaged Office/PDF files.
+- Always preserve the original and repair a copy.
 
-All file selection, checks, and recovery orchestration happen locally. RecoverKit does not upload files or telemetry. It does not contain a cloud account or analytics SDK.
+## Roadmap
 
-## Current scope / roadmap
-
-This is an MVP. Planned improvements include a proper scan-results browser, recovery queue, hash verification, disk-image workflow, signed installer, and expanded format-specific diagnostics.
+- Rich scan-results browser and file previews.
+- Recovery queue, progress tracking, and hash verification.
+- Disk-image-based recovery workflow.
+- Expanded format-specific repair modules and validation tests.
+- Signed installer and release automation.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See LICENSE.
