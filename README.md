@@ -49,7 +49,7 @@ python run_recoverkit.py
 
 ```powershell
 pip install pyinstaller
-pyinstaller --noconfirm --clean --onefile --windowed --name RecoverKit --collect-all PySide6 --collect-all PIL run_recoverkit.py
+pyinstaller --noconfirm --clean --onefile --windowed --name RecoverKit --collect-all PySide6 --collect-all PIL --collect-all openpyxl --hidden-import PySide6.QtPdf --hidden-import PySide6.QtPdfWidgets --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtMultimediaWidgets run_recoverkit.py
 ```
 
 The standalone executable is written to dist\\RecoverKit.exe.
@@ -71,7 +71,7 @@ Raw sector carving bypasses the filesystem and scans for file signatures directl
 - winfr is not available or cannot access the volume
 - You need to recover files from unallocated space
 
-**Note:** Raw carving on physical drives requires administrator rights. Use a disk image file for best results.
+**Current GUI scope:** raw carving reads disk-image files only; direct physical-drive raw access is not implemented. Store the image on a separate device and scan the image rather than the original media.
 
 ## NTFS MFT recovery
 
