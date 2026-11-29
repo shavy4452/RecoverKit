@@ -517,7 +517,7 @@ class RecoverKit(QMainWindow):
         activity_header.addStretch()
         self.clear_log_btn = QPushButton("Clear")
         self.clear_log_btn.setObjectName("secondary")
-        self.clear_log_btn.clicked.connect(self.log.clear if hasattr(self, "log") else lambda: None)
+        self.clear_log_btn.clicked.connect(lambda: self.log.clear())
         activity_header.addWidget(self.clear_log_btn)
         activity_box.addLayout(activity_header)
 
