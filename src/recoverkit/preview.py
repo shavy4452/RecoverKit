@@ -288,9 +288,10 @@ class MultiFormatPreview(QWidget):
         if self._pdf_document is not None:
             self._pdf_document.close()
         self._pdf_document = QPdfDocument(self)
+        self._pdf_document.statusChanged.connect(self._update_pdf_status)
         self._pdf_document.load(str(path))
         self.pdf_view.setDocument(self._pdf_document)
-        self.pdf_pages.setText(f"{self._pdf_document.pageCount()} pages")
+        self.pdf_pages.setText("Loading PDF…")
         self._fit_pdf()
         self.preview_stack.setCurrentWidget(self.pdf_page)
         self.file_status.setText(f"PDF · {self._pdf_document.pageCount()} pages")
@@ -298,6 +299,17 @@ class MultiFormatPreview(QWidget):
     def _fit_pdf(self):
         if self.pdf_view is not None:
             self.pdf_view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
+
+    def _update_pdf_status(self, *_):
+        if self._pdf_document is None:
+            return
+        status = self._pdf_document.status()
+        if status == QPdfDocument.Status.Ready:
+            self.pdf_pages.setText(f"{self._pdf_document.pageCount()} pages")
+            self.file_status.setText(f"PDF · {self._pdf_document.pageCount()} pages")
+        elif status == QPdfDocument.Status.Error:
+            self.pdf_pages.setText("PDF could not be opened")
+            self.file_status.setText("PDF preview error")
 
     def _load_media(self, path: Path, is_video: bool):
         if not MEDIA_AVAILABLE:
@@ -319,6 +331,7 @@ class MultiFormatPreview(QWidget):
             self.media_visual.setText(f"Audio file\n{path.name}")
             self.media_visual.show()
         self._player.positionChanged.connect(self.media_slider.setValue)
+        self._player.positionChanged.connect(self._update_media_position)
         self._player.durationChanged.connect(self._set_media_duration)
         self._player.playbackStateChanged.connect(self._media_state_changed)
         self._player.errorOccurred.connect(
