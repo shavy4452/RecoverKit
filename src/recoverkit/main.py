@@ -452,7 +452,6 @@ class RecoverKit(QMainWindow):
         result_splitter.setStretchFactor(0, 5)
         result_splitter.setStretchFactor(1, 6)
         results_box.addWidget(result_splitter, 1)
-        right_layout.addWidget(results_frame, 1)
 
         activity_frame, activity_box = self.panel("Scan activity", "Live engine output and operation messages.")
         self.progress = QProgressBar()
@@ -469,8 +468,6 @@ class RecoverKit(QMainWindow):
         self.clear_log_btn.setObjectName("secondary")
         self.clear_log_btn.clicked.connect(self.log.clear)
         activity_box.addWidget(self.clear_log_btn, 0, Qt.AlignmentFlag.AlignRight)
-        right_layout.addWidget(activity_frame)
-
         # The setup column can be taller than the available viewport on laptop displays.
         # Put it in a scroll area instead of allowing controls to be clipped.
         left_scroll = QScrollArea()
@@ -481,7 +478,9 @@ class RecoverKit(QMainWindow):
         right.setMinimumWidth(620)
 
         # Give the results browser most of the vertical space; keep activity compact.
-        results_frame.setMinimumHeight(330)
+        result_splitter.setMinimumHeight(220)
+        self.results_table.setMinimumHeight(180)
+        results_frame.setMinimumHeight(350)
         activity_frame.setMinimumHeight(125)
         activity_frame.setMaximumHeight(185)
         vertical_results = QSplitter(Qt.Orientation.Vertical)
