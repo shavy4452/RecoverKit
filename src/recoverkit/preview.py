@@ -12,7 +12,7 @@ from xml.etree import ElementTree as ET
 from PySide6.QtCore import Qt, QUrl, QThread, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QSlider,
+    QComboBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSlider,
     QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
