@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import Qt, QUrl, QThread, Signal
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
     QComboBox, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QSlider,
@@ -17,11 +17,12 @@ from PySide6.QtWidgets import (
 )
 
 try:
-    from PySide6.QtPdf import QPdfDocument
+    from PySide6.QtPdf import QPdfDocument, QPdfSearchModel
     from PySide6.QtPdfWidgets import QPdfView
     PDF_AVAILABLE = True
 except ImportError:
     QPdfDocument = None
+    QPdfSearchModel = None
     QPdfView = None
     PDF_AVAILABLE = False
 
@@ -81,6 +82,24 @@ def format_bytes(value: int) -> str:
     return f"{amount:,.1f} TB"
 
 
+class HashWorker(QThread):
+    completed = Signal(str, str, str)
+
+    def __init__(self, path: Path, parent=None):
+        super().__init__(parent)
+        self.path = path
+
+    def run(self):
+        try:
+            digest = hashlib.sha256()
+            with self.path.open("rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+            self.completed.emit(str(self.path), digest.hexdigest(), "")
+        except Exception as exc:
+            self.completed.emit(str(self.path), "", str(exc))
+
+
 class MultiFormatPreview(QWidget):
     """Safe, local previewer for common recovered-file formats."""
 
@@ -91,6 +110,8 @@ class MultiFormatPreview(QWidget):
         super().__init__(parent)
         self.current_path: Path | None = None
         self._pdf_document = None
+        self._pdf_search_model = None
+        self._hash_worker = None
         self._player = None
         self._audio_output = None
         self._video_widget = None
@@ -107,6 +128,11 @@ class MultiFormatPreview(QWidget):
         self.file_status = QLabel("No file loaded")
         self.file_status.setObjectName("muted")
         header.addWidget(self.file_status)
+        self.hash_button = QPushButton("Calculate SHA-256")
+        self.hash_button.setObjectName("secondary")
+        self.hash_button.setEnabled(False)
+        self.hash_button.clicked.connect(self._calculate_hash_async)
+        header.addWidget(self.hash_button)
         root.addLayout(header)
 
         self.tabs = QTabWidget()
@@ -140,6 +166,14 @@ class MultiFormatPreview(QWidget):
         self.pdf_pages = QLabel("")
         self.pdf_pages.setObjectName("muted")
         pdf_toolbar.addWidget(self.pdf_pages)
+        self.pdf_search = QLineEdit()
+        self.pdf_search.setPlaceholderText("Find text in PDF…")
+        self.pdf_search.setMaximumWidth(220)
+        self.pdf_search.textChanged.connect(self._search_pdf)
+        pdf_toolbar.addWidget(self.pdf_search)
+        self.pdf_search_count = QLabel("")
+        self.pdf_search_count.setObjectName("muted")
+        pdf_toolbar.addWidget(self.pdf_search_count)
         pdf_toolbar.addStretch()
         pdf_layout.addLayout(pdf_toolbar)
         if PDF_AVAILABLE:
@@ -191,6 +225,7 @@ class MultiFormatPreview(QWidget):
             return
         self.current_path = path
         self._stop_media()
+        self.hash_button.setEnabled(True)
         self.file_title.setText(path.name)
         self.file_status.setText(f"{file_category(path)} · {format_bytes(path.stat().st_size)}")
         self._load_metadata(path)
@@ -224,6 +259,7 @@ class MultiFormatPreview(QWidget):
     def clear_preview(self, message: str = "Select a file to preview"):
         self._stop_media()
         self.current_path = None
+        self.hash_button.setEnabled(False)
         self.file_title.setText(message)
         self.file_status.setText("No file loaded")
         self.preview_stack.setCurrentWidget(self.empty_page)
@@ -291,6 +327,12 @@ class MultiFormatPreview(QWidget):
         self._pdf_document.statusChanged.connect(self._update_pdf_status)
         self._pdf_document.load(str(path))
         self.pdf_view.setDocument(self._pdf_document)
+        self._pdf_search_model = QPdfSearchModel(self)
+        self._pdf_search_model.setDocument(self._pdf_document)
+        self._pdf_search_model.countChanged.connect(self._update_pdf_search_count)
+        self.pdf_view.setSearchModel(self._pdf_search_model)
+        self.pdf_search.clear()
+        self.pdf_search_count.clear()
         self.pdf_pages.setText("Loading PDF…")
         self._fit_pdf()
         self.preview_stack.setCurrentWidget(self.pdf_page)
@@ -299,6 +341,16 @@ class MultiFormatPreview(QWidget):
     def _fit_pdf(self):
         if self.pdf_view is not None:
             self.pdf_view.setZoomMode(QPdfView.ZoomMode.FitToWidth)
+
+    def _search_pdf(self, query: str):
+        if self._pdf_search_model is not None:
+            self._pdf_search_model.setSearchString(query.strip())
+            self._update_pdf_search_count()
+
+    def _update_pdf_search_count(self, *_):
+        if self._pdf_search_model is not None:
+            count = self._pdf_search_model.count()
+            self.pdf_search_count.setText(f"{count} match(es)")
 
     def _update_pdf_status(self, *_):
         if self._pdf_document is None:
@@ -476,6 +528,26 @@ class MultiFormatPreview(QWidget):
                 return
         suffix_note = f"\n\nShowing up to {self.MAX_ARCHIVE_ENTRIES} entries; archive total: {total}."
         self._show_text("\n".join(entries) + suffix_note if entries else "No files found in archive.")
+
+    def _calculate_hash_async(self):
+        if self.current_path is None or not self.current_path.is_file():
+            return
+        self.hash_button.setEnabled(False)
+        self.hash_button.setText("Hashing…")
+        self._hash_worker = HashWorker(self.current_path, self)
+        self._hash_worker.completed.connect(self._hash_completed)
+        self._hash_worker.start()
+
+    def _hash_completed(self, path_text: str, digest: str, error: str):
+        self.hash_button.setEnabled(self.current_path is not None)
+        self.hash_button.setText("Calculate SHA-256")
+        if self.current_path is not None and str(self.current_path) == path_text:
+            if error:
+                self.file_status.setText(f"Hash failed: {error}")
+            else:
+                self.details_page.appendPlainText(f"\nSHA-256: {digest}")
+                self.file_status.setText("SHA-256 calculated")
+        self._hash_worker = None
 
     def calculate_sha256(self) -> str:
         if self.current_path is None:
