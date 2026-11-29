@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "recoverkit"
+version = "2.0.0"
+description = "Advanced local file recovery engine with sector carving, MFT parsing, multi-format repair, and disk imaging"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+authors = [{name = "RecoverKit Contributors"}]
+dependencies = ["PySide6>=6.7", "Pillow>=10.0"]
+
+[project.scripts]
+recoverkit = "recoverkit.main:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
