@@ -1,8 +1,10 @@
+import os
 from pathlib import Path
 
 import pytest
+from PySide6.QtWidgets import QApplication
 
-from recoverkit.preview import file_category, format_bytes
+from recoverkit.preview import MultiFormatPreview, file_category, format_bytes
 
 
 @pytest.mark.parametrize(
@@ -36,3 +38,12 @@ def test_file_category(filename: str, expected: str):
 )
 def test_format_bytes(size: int, expected: str):
     assert format_bytes(size) == expected
+
+
+def test_preview_widget_initializes():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication([])
+    widget = MultiFormatPreview()
+    assert widget.tabs.count() == 3
+    widget.close()
+    app.processEvents()
