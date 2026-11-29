@@ -131,11 +131,13 @@ class MultiFormatPreview(QWidget):
         self.hash_button = QPushButton("Calculate SHA-256")
         self.hash_button.setObjectName("secondary")
         self.hash_button.setEnabled(False)
+        self.hash_button.setVisible(False)
         self.hash_button.clicked.connect(self._calculate_hash_async)
         header.addWidget(self.hash_button)
         root.addLayout(header)
 
         self.tabs = QTabWidget()
+        self.tabs.setObjectName("previewTabs")
         self.preview_stack = QStackedWidget()
         self.empty_page = QLabel(
             "Choose a recovered file to preview its contents.\n\n"
@@ -225,6 +227,7 @@ class MultiFormatPreview(QWidget):
             return
         self.current_path = path
         self._stop_media()
+        self.hash_button.setVisible(True)
         self.hash_button.setEnabled(not self._hash_workers)
         self.file_title.setText(path.name)
         self.file_status.setText(f"{file_category(path)} · {format_bytes(path.stat().st_size)}")
@@ -260,6 +263,7 @@ class MultiFormatPreview(QWidget):
         self._stop_media()
         self.current_path = None
         self.hash_button.setEnabled(False)
+        self.hash_button.setVisible(False)
         self.file_title.setText(message)
         self.file_status.setText("No file loaded")
         self.preview_stack.setCurrentWidget(self.empty_page)
