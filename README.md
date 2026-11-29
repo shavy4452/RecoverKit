@@ -14,7 +14,10 @@
 - **Hash verification**: SHA-256 and MD5 hash computation for recovered files.
 - **Sector map analysis**: Detect live vs empty sectors on a volume.
 - **Enhanced integrity checks**: Detailed format inspection with dimensions, member counts, object/stream counts, and structural warnings.
-- **PySide6 Windows desktop interface** with dark theme.
+- **Recovered-file browser** with live search, file-category filters, sortable results, refresh, and open-folder actions.
+- **Multi-format preview** for images, PDF, common video/audio formats, text/code, DOCX, PPTX, XLSX, and ZIP/TAR archive listings.
+- **File inspection views** with metadata, size, timestamps, MIME guess, and a 4 KiB hex view for unsupported or damaged formats.
+- **Preview-first workflow**: select a recovered result to inspect it before opening it externally; the repair tab also offers a standalone preview window.
 - **Local processing**; no file uploads or telemetry.
 
 ## Download the standalone Windows app
@@ -57,8 +60,8 @@ The standalone executable is written to dist\\RecoverKit.exe.
 2. Select the affected source volume.
 3. Choose a destination on a different physical drive.
 4. For winfr modes: try Regular first for recently deleted files on healthy NTFS; use Extensive for deeper scans.
-5. For raw sector carving: select"Raw sector carve"mode to scan for file signatures directly.
-6. Review recovered files. A recovered filename does not guarantee the file contents are intact.
+5. For raw sector carving, select "Raw sector carve" and choose a disk image (.img, .dd, .raw or .bin). The GUI does not currently open physical drives directly in this mode.
+6. Use the Recovered files browser to search/filter results and preview them before opening them externally. A recovered filename or successful preview does not guarantee complete file integrity.
 
 ## Raw sector carving
 
@@ -137,6 +140,20 @@ The tool can parse NTFS Master File Table entries to find deleted files. Deleted
 - Falls back to Pillow re-encode for any supported image format
 - Preserves pixels where readable
 
+## Multi-format preview
+
+The recovery results browser previews common formats locally:
+
+- Images: PNG, JPEG, BMP, GIF, TIFF, WEBP and ICO.
+- PDF: embedded Qt PDF viewer with multi-page scrolling and fit-to-width.
+- Video/audio: Qt Multimedia playback for common containers and codecs supported by the installed Qt/Windows media backend.
+- Text/code: TXT, CSV/TSV, JSON, XML, HTML-as-text, Markdown, logs and common source/config files (preview capped at 2 MiB).
+- Office Open XML: DOCX and PPTX text extraction, plus XLSX sheet previews (limited rows per sheet).
+- Archives: ZIP/TAR-family entry listings; archive contents are not extracted during preview.
+- Other/binary formats: metadata and a first-4-KiB hexadecimal view.
+
+Preview support is best-effort. Video codec availability varies by Windows installation and some corrupted files will not render. Previewing never modifies the source. HTML is displayed as text rather than executed. Archive browsing lists entries without extracting them.
+
 ## Hash verification
 
 All recovered and repaired files can be verified with SHA-256 hashes. Hashes are displayed in the activity log after each operation.
@@ -148,7 +165,7 @@ RecoverKit recognizes 20+ file formats by signature for carving and identificati
 ## Limitations
 
 - Recovery is not guaranteed. Overwritten data, SSD TRIM, encryption, filesystem damage, or physical drive failure can make files unrecoverable.
-- Raw sector carving on physical drives requires administrator rights.
+- Raw sector carving in the current GUI is limited to disk-image files; direct physical-drive access is not implemented.
 - PDF repair does not reconstruct missing objects or streams.
 - OLE2 repair salvages text fragments only; full document reconstruction is not possible.
 - Video repair is limited to MP4 atom reordering and ftyp reconstruction; content repair is not possible.
