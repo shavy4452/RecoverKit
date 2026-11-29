@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QThread, Signal, QUrl
 from PySide6.QtGui import QFont, QDesktopServices
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QScrollArea,
+    QApplication, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QPushButton, QPlainTextEdit, QProgressBar, QTabWidget, QVBoxLayout,
     QWidget, QSplitter, QSizePolicy, QTableWidget, QTableWidgetItem,
@@ -240,6 +240,7 @@ class RecoverKit(QMainWindow):
                 border-radius: 11px; top: -1px;
             }
             QTabBar { background: #0a1020; qproperty-drawBase: 0; }
+            QTabBar::base { background: #0a1020; border: 0; }
             QTabBar::tab {
                 background: #111d32; color: #8ea2c3; padding: 10px 22px;
                 margin-right: 5px; border: 1px solid #243653;
@@ -611,19 +612,27 @@ class RecoverKit(QMainWindow):
         self.metric_engine.setText("Built-in carver" if raw else "WinFR")
         self.metric_drive.setText("Disk image" if raw else source)
         self.raw_note.setVisible(raw)
+
         if raw:
+            self.winfr_status.setText("●  Built-in signature carver · disk-image input")
             self.scan_detail.setText(
-                "Signature-based disk-image carving. Choose an image when you start; "
-                "physical-drive raw scanning is not implemented."
-            )
-            self.destination_hint.setText("Use a different disk for the output folder.")
-            self.scan_btn.setText("Choose image & carve")
-        else:
-            self.scan_detail.setText(
-                "Uses Microsoft Windows File Recovery. Administrator permissions may be required."
+                "Scans a disk image for known file signatures. It does not currently read physical drives directly."
             )
             self.destination_hint.setText(
-                "Use a separate physical device. This check compares drive letters and cannot detect partitions on the same physical disk."
+                "Write recovered files to a separate device with enough free space."
+            )
+            self.scan_btn.setText("Choose image & carve")
+        else:
+            self.winfr_status.setText(
+                "●  Windows File Recovery detected" if find_winfr()
+                else "●  Windows File Recovery not found"
+            )
+            self.scan_detail.setText(
+                "Regular is quicker for recent deletions; Extensive performs a deeper scan. "
+                "Administrator permissions may be required."
+            )
+            self.destination_hint.setText(
+                "Use a separate physical device. The drive-letter check cannot detect separate partitions on one disk."
             )
             self.scan_btn.setText("Start recovery")
 
