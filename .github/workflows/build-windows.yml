@@ -32,7 +32,7 @@ jobs:
         run: pytest -q
 
       - name: Build standalone executable
-        run: pyinstaller --noconfirm --clean --onefile --windowed --name RecoverKit --collect-all PySide6 --collect-all PIL run_recoverkit.py
+        run: pyinstaller --noconfirm --clean --onefile --windowed --name RecoverKit --collect-all PySide6 --collect-all PIL --collect-all openpyxl --hidden-import PySide6.QtPdf --hidden-import PySide6.QtPdfWidgets --hidden-import PySide6.QtMultimedia --hidden-import PySide6.QtMultimediaWidgets run_recoverkit.py
 
       - name: Package release
         shell: pwsh
