@@ -106,8 +106,8 @@ class RecoverKit(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("RecoverKit | Recovery & Repair Studio")
-        self.resize(1400, 940)
-        self.setMinimumSize(1120, 760)
+        self.resize(1460, 850)
+        self.setMinimumSize(1100, 700)
         self.worker: RecoveryWorker | None = None
         self._applying_filter = False
         self._apply_theme()
@@ -181,6 +181,8 @@ class RecoverKit(QMainWindow):
             QWidget {
                 color: #e8edf8; font-family: 'Segoe UI'; font-size: 10pt;
             }
+            QLabel { background: transparent; }
+            QWidget#recoveryPage, QWidget#fieldGroup, QWidget#previewContainer { background: transparent; }
             QWidget#appRoot { background: #0a1020; }
             QScrollArea { border: 0; background: transparent; }
             QScrollArea > QWidget > QWidget { background: transparent; }
@@ -196,6 +198,8 @@ class RecoverKit(QMainWindow):
             }
             QLabel#statusText { color: #a9bad5; font-weight: 700; }
             QLabel#statusDot { color: #4ade80; font-size: 15pt; }
+            QLabel#inlineStatus { color: #9db7df; font-size: 9pt; font-weight: 700; }
+            QLabel#safetyHint { color: #91a7c7; font-size: 8.5pt; }
             QLabel#muted, QLabel#sectionDesc { color: #91a2c0; }
             QLabel#fieldLabel { color: #d3def0; font-size: 9pt; font-weight: 700; }
             QLabel#sectionTitle { color: #f1f5ff; font-size: 12pt; font-weight: 750; }
@@ -230,13 +234,27 @@ class RecoverKit(QMainWindow):
                 background: #17243b; border: 1px solid #344b70; color: #c8d7f0;
             }
             QPushButton#secondary:hover { background: #213451; border-color: #5479b3; }
-            QTabWidget::pane { border: 1px solid #243653; border-radius: 12px; top: -1px; }
+            QTabWidget { background: #0a1020; }
+            QTabWidget::pane {
+                background: #0a1020; border: 1px solid #243653;
+                border-radius: 11px; top: -1px;
+            }
+            QTabBar { background: #0a1020; qproperty-drawBase: 0; }
             QTabBar::tab {
-                background: #0e192c; color: #8397b8; padding: 11px 20px;
-                margin-right: 5px; border-top-left-radius: 8px; border-top-right-radius: 8px;
-                font-weight: 700;
+                background: #111d32; color: #8ea2c3; padding: 10px 22px;
+                margin-right: 5px; border: 1px solid #243653;
+                border-bottom: 0; border-top-left-radius: 8px;
+                border-top-right-radius: 8px; font-weight: 700;
             }
             QTabBar::tab:selected { background: #1b2c49; color: #f1f6ff; }
+            QTabBar::tab:hover:!selected { background: #172740; color: #dce8ff; }
+            QSplitter { background: transparent; border: 0; }
+            QSplitter::handle { background: #243653; border: 0; }
+            QSplitter::handle:horizontal { width: 6px; margin: 2px 0; }
+            QSplitter::handle:vertical { height: 6px; margin: 0 2px; }
+            QSplitter::handle:hover { background: #3b75d6; }
+            QTableWidget { alternate-background-color: #0f1b30; }
+            QTableWidget::item:selected { background: #234b82; color: #ffffff; }
             QProgressBar {
                 background: #0b1426; border: 1px solid #263b5c; border-radius: 5px;
                 height: 9px; text-align: center; color: #dce8ff;
@@ -286,159 +304,185 @@ class RecoverKit(QMainWindow):
 
     def make_recovery_tab(self):
         page = QWidget()
+        page.setObjectName("recoveryPage")
         outer = QVBoxLayout(page)
-        outer.setContentsMargins(14, 14, 14, 14)
-        outer.setSpacing(11)
+        outer.setContentsMargins(12, 12, 12, 12)
+        outer.setSpacing(10)
 
         metrics = QHBoxLayout()
+        metrics.setSpacing(10)
         for title, value, attr in (
-            ("Selected method", "Regular", "metric_mode"),
+            ("Scan method", "Regular", "metric_mode"),
             ("Recovery engine", "WinFR", "metric_engine"),
-            ("Source drive", "Not selected", "metric_drive"),
-            ("Recovered items", "0", "metric_results"),
+            ("Source", "Not selected", "metric_drive"),
+            ("Recovered", "0", "metric_results"),
         ):
             card, label = self.metric_card(title, value)
+            card.setMaximumHeight(72)
             setattr(self, attr, label)
             metrics.addWidget(card, 1)
         outer.addLayout(metrics)
 
-        content = QSplitter(Qt.Orientation.Horizontal)
-        content.setChildrenCollapsible(False)
-        content.setHandleWidth(7)
-
-        left = QWidget()
-        left_layout = QVBoxLayout(left)
-        left_layout.setContentsMargins(0, 0, 0, 0)
-        left_layout.setSpacing(10)
-
         setup_frame, setup_box = self.panel(
             "Recovery setup",
-            "Choose the source, scan strategy, file filters and a separate output location."
+            "Select the source and output location, choose a scan method, then start the recovery."
         )
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(10)
-        grid.setVerticalSpacing(8)
-        grid.addWidget(self.field_label("SOURCE DRIVE"), 0, 0, 1, 2)
+        setup_grid = QGridLayout()
+        setup_grid.setContentsMargins(0, 2, 0, 0)
+        setup_grid.setHorizontalSpacing(12)
+        setup_grid.setVerticalSpacing(5)
+
+        def field_group(caption: str, widget: QWidget) -> QWidget:
+            group = QWidget()
+            group.setObjectName("fieldGroup")
+            group_layout = QVBoxLayout(group)
+            group_layout.setContentsMargins(0, 0, 0, 0)
+            group_layout.setSpacing(5)
+            group_layout.addWidget(self.field_label(caption))
+            group_layout.addWidget(widget)
+            return group
+
         self.source = QComboBox()
         self.source.addItems(self.drives())
         self.source.currentTextChanged.connect(self._refresh_recovery_summary)
-        grid.addWidget(self.source, 1, 0, 1, 2)
+        setup_grid.addWidget(field_group("SOURCE DRIVE", self.source), 0, 0)
 
-        grid.addWidget(self.field_label("RECOVERY DESTINATION"), 2, 0, 1, 2)
         self.dest = QLineEdit()
-        self.dest.setPlaceholderText(r"Example: E:\Recovered")
-        grid.addWidget(self.dest, 3, 0)
+        self.dest.setPlaceholderText("Choose a folder on a separate physical drive")
+        destination_widget = QWidget()
+        destination_row = QHBoxLayout(destination_widget)
+        destination_row.setContentsMargins(0, 0, 0, 0)
+        destination_row.setSpacing(6)
+        destination_row.addWidget(self.dest, 1)
         browse_dest = QPushButton("Browse")
         browse_dest.setObjectName("secondary")
         browse_dest.clicked.connect(self.browse_dest)
-        grid.addWidget(browse_dest, 3, 1)
+        destination_row.addWidget(browse_dest)
+        setup_grid.addWidget(field_group("RECOVERY DESTINATION", destination_widget), 0, 1)
 
-        grid.addWidget(self.field_label("SCAN METHOD"), 4, 0, 1, 2)
         self.mode = QComboBox()
         self.mode.addItems(["Regular", "Extensive", "Raw sector carve (disk image)"])
         self.mode.currentTextChanged.connect(self._refresh_recovery_summary)
-        grid.addWidget(self.mode, 5, 0, 1, 2)
+        setup_grid.addWidget(field_group("SCAN METHOD", self.mode), 0, 2)
 
-        grid.addWidget(self.field_label("FILE TYPE FILTERS"), 6, 0, 1, 2)
         self.filters = QLineEdit("*.docx *.pdf *.jpg *.png")
         self.filters.setPlaceholderText("Example: *.pdf *.jpg *.png")
-        grid.addWidget(self.filters, 7, 0, 1, 2)
+        setup_grid.addWidget(field_group("FILE TYPE FILTERS", self.filters), 0, 3)
 
-        self.destination_hint = QLabel(
-            "Choose a separate physical device. The app checks drive letters, but cannot yet detect two partitions on the same physical disk."
-        )
-        self.destination_hint.setObjectName("muted")
-        self.destination_hint.setWordWrap(True)
-        grid.addWidget(self.destination_hint, 8, 0, 1, 2)
-        setup_box.addLayout(grid)
-
-        self.raw_note = QLabel(
-            "RAW IMAGE MODE · Select a disk image (.img, .dd, .raw or .bin). "
-            "Direct physical-drive carving is not enabled in this build."
-        )
-        self.raw_note.setObjectName("muted")
-        self.raw_note.setWordWrap(True)
-        self.raw_note.setVisible(False)
-        setup_box.addWidget(self.raw_note)
-
-        actions = QHBoxLayout()
+        actions_widget = QWidget()
+        actions = QVBoxLayout(actions_widget)
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.setSpacing(6)
+        spacer_label = QLabel(" ")
+        spacer_label.setFixedHeight(16)
+        actions.addWidget(spacer_label)
         self.scan_btn = QPushButton("Start recovery")
+        self.scan_btn.setMinimumWidth(150)
         self.scan_btn.clicked.connect(self.start_recovery)
         actions.addWidget(self.scan_btn)
         self.refresh_drives_btn = QPushButton("Refresh drives")
         self.refresh_drives_btn.setObjectName("secondary")
         self.refresh_drives_btn.clicked.connect(self.refresh_drives)
         actions.addWidget(self.refresh_drives_btn)
-        setup_box.addLayout(actions)
-        left_layout.addWidget(setup_frame)
+        setup_grid.addWidget(actions_widget, 0, 4)
+        for column, stretch in enumerate((1, 2, 1, 2, 0)):
+            setup_grid.setColumnStretch(column, stretch)
+        setup_box.addLayout(setup_grid)
 
-        engine_frame, engine_box = self.panel("Engine status", "Requirements for the selected recovery method.")
+        info_row = QHBoxLayout()
         self.winfr_status = QLabel(
             "●  Windows File Recovery detected" if find_winfr()
             else "●  Windows File Recovery not found"
         )
-        self.winfr_status.setObjectName("muted")
-        engine_box.addWidget(self.winfr_status)
-        self.scan_detail = QLabel("Select a scan method to see its requirements.")
-        self.scan_detail.setObjectName("sectionDesc")
+        self.winfr_status.setObjectName("inlineStatus")
+        info_row.addWidget(self.winfr_status)
+        self.scan_detail = QLabel(
+            "Regular: quicker scan for recently deleted files. Administrator permissions may be required."
+        )
+        self.scan_detail.setObjectName("muted")
         self.scan_detail.setWordWrap(True)
-        engine_box.addWidget(self.scan_detail)
-        left_layout.addWidget(engine_frame)
-        left_layout.addStretch()
+        info_row.addWidget(self.scan_detail, 1)
+        self.destination_hint = QLabel(
+            "Save to a separate physical device. Drive-letter checks cannot identify separate partitions on one disk."
+        )
+        self.destination_hint.setObjectName("safetyHint")
+        self.destination_hint.setWordWrap(True)
+        info_row.addWidget(self.destination_hint, 1)
+        setup_box.addLayout(info_row)
 
-        right = QWidget()
-        right_layout = QVBoxLayout(right)
-        right_layout.setContentsMargins(0, 0, 0, 0)
+        self.raw_note = QLabel(
+            "RAW IMAGE MODE · Choose a disk image file (.img, .dd, .raw or .bin). "
+            "Direct physical-drive raw carving is not implemented."
+        )
+        self.raw_note.setObjectName("safetyHint")
+        self.raw_note.setWordWrap(True)
+        self.raw_note.setVisible(False)
+        setup_box.addWidget(self.raw_note)
+        outer.addWidget(setup_frame)
+
         results_frame, results_box = self.panel(
             "Recovered files",
-            "Select any result to preview it before opening it in another application."
+            "Select a result to inspect it. Double-click a row or use Open externally to launch its associated application."
         )
         filter_row = QHBoxLayout()
         self.result_search = QLineEdit()
-        self.result_search.setPlaceholderText("Search recovered filenames…")
+        self.result_search.setPlaceholderText("Search by filename…")
         self.result_search.textChanged.connect(self.apply_result_filters)
         filter_row.addWidget(self.result_search, 1)
+
         self.result_type = QComboBox()
         self.result_type.addItems([
             "All files", "Images", "PDFs", "Videos", "Audio",
             "Office documents", "Archives", "Text", "Other"
         ])
+        self.result_type.setMinimumWidth(150)
         self.result_type.currentTextChanged.connect(self.apply_result_filters)
         filter_row.addWidget(self.result_type)
-        self.refresh_results_btn = QPushButton("Refresh")
+
+        self.refresh_results_btn = QPushButton("Refresh list")
         self.refresh_results_btn.setObjectName("secondary")
         self.refresh_results_btn.clicked.connect(self.refresh_results)
         filter_row.addWidget(self.refresh_results_btn)
+
         self.open_folder_btn = QPushButton("Open folder")
         self.open_folder_btn.setObjectName("secondary")
         self.open_folder_btn.clicked.connect(self.open_destination)
         filter_row.addWidget(self.open_folder_btn)
         results_box.addLayout(filter_row)
 
-        self.result_count = QLabel("No recovered files loaded")
+        self.result_count = QLabel("Choose a destination and refresh to load recovered files.")
         self.result_count.setObjectName("muted")
         results_box.addWidget(self.result_count)
 
         result_splitter = QSplitter(Qt.Orientation.Horizontal)
+        result_splitter.setObjectName("resultSplitter")
         result_splitter.setChildrenCollapsible(False)
+        result_splitter.setHandleWidth(6)
+
         self.results_table = QTableWidget(0, 4)
-        self.results_table.setHorizontalHeaderLabels(["Name", "Type", "Size", "Modified"])
+        self.results_table.setObjectName("resultsTable")
+        self.results_table.setHorizontalHeaderLabels(["File name", "Type", "Size", "Modified"])
         self.results_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.results_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.results_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.results_table.setAlternatingRowColors(False)
+        self.results_table.setAlternatingRowColors(True)
+        self.results_table.setShowGrid(False)
         self.results_table.verticalHeader().setVisible(False)
         self.results_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.results_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.results_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self.results_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
+        self.results_table.setMinimumWidth(390)
+        self.results_table.setMinimumHeight(220)
         self.results_table.itemSelectionChanged.connect(self.preview_selected_result)
         self.results_table.cellDoubleClicked.connect(self.open_selected_external)
         result_splitter.addWidget(self.results_table)
 
         preview_container = QWidget()
+        preview_container.setObjectName("previewContainer")
+        preview_container.setMinimumWidth(440)
         preview_layout = QVBoxLayout(preview_container)
-        preview_layout.setContentsMargins(0, 0, 0, 0)
+        preview_layout.setContentsMargins(4, 0, 0, 0)
         self.preview = MultiFormatPreview()
         preview_layout.addWidget(self.preview, 1)
         preview_actions = QHBoxLayout()
@@ -451,9 +495,13 @@ class RecoverKit(QMainWindow):
         result_splitter.addWidget(preview_container)
         result_splitter.setStretchFactor(0, 5)
         result_splitter.setStretchFactor(1, 6)
+        result_splitter.setSizes([560, 680])
         results_box.addWidget(result_splitter, 1)
+        results_frame.setMinimumHeight(310)
+        outer.addWidget(results_frame, 1)
 
-        activity_frame, activity_box = self.panel("Scan activity", "Live engine output and operation messages.")
+        activity_frame, activity_box = self.panel("Scan activity", "Engine output and recovery messages.")
+        activity_frame.setMaximumHeight(132)
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
         self.progress.setValue(0)
@@ -461,43 +509,17 @@ class RecoverKit(QMainWindow):
         activity_box.addWidget(self.progress)
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
-        self.log.setPlaceholderText("Scan messages will appear here.")
-        self.log.setMaximumHeight(120)
+        self.log.setPlaceholderText("Recovery activity will appear here.")
+        self.log.setMaximumHeight(50)
         activity_box.addWidget(self.log)
+        activity_row = QHBoxLayout()
+        activity_row.addStretch()
         self.clear_log_btn = QPushButton("Clear activity")
         self.clear_log_btn.setObjectName("secondary")
         self.clear_log_btn.clicked.connect(self.log.clear)
-        activity_box.addWidget(self.clear_log_btn, 0, Qt.AlignmentFlag.AlignRight)
-        # The setup column can be taller than the available viewport on laptop displays.
-        # Put it in a scroll area instead of allowing controls to be clipped.
-        left_scroll = QScrollArea()
-        left_scroll.setWidgetResizable(True)
-        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        left_scroll.setWidget(left)
-        left_scroll.setMinimumWidth(320)
-        right.setMinimumWidth(620)
-
-        # Give the results browser most of the vertical space; keep activity compact.
-        result_splitter.setMinimumHeight(220)
-        self.results_table.setMinimumHeight(180)
-        results_frame.setMinimumHeight(350)
-        activity_frame.setMinimumHeight(125)
-        activity_frame.setMaximumHeight(185)
-        vertical_results = QSplitter(Qt.Orientation.Vertical)
-        vertical_results.setChildrenCollapsible(False)
-        vertical_results.addWidget(results_frame)
-        vertical_results.addWidget(activity_frame)
-        vertical_results.setStretchFactor(0, 8)
-        vertical_results.setStretchFactor(1, 2)
-        vertical_results.setSizes([620, 150])
-        right_layout.addWidget(vertical_results, 1)
-
-        content.addWidget(left_scroll)
-        content.addWidget(right)
-        content.setStretchFactor(0, 4)
-        content.setStretchFactor(1, 8)
-        content.setSizes([390, 1050])
-        outer.addWidget(content, 1)
+        activity_row.addWidget(self.clear_log_btn)
+        activity_box.addLayout(activity_row)
+        outer.addWidget(activity_frame)
         self._refresh_recovery_summary()
         return page
 
