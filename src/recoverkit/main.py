@@ -332,7 +332,7 @@ class RecoverKit(QMainWindow):
         grid.addWidget(self.filters, 7, 0, 1, 2)
 
         self.destination_hint = QLabel(
-            "Choose a different physical drive from the source. The application will check drive letters."
+            "Choose a separate physical device. The app checks drive letters, but cannot yet detect two partitions on the same physical disk."
         )
         self.destination_hint.setObjectName("muted")
         self.destination_hint.setWordWrap(True)
@@ -566,7 +566,7 @@ class RecoverKit(QMainWindow):
                 "Uses Microsoft Windows File Recovery. Administrator permissions may be required."
             )
             self.destination_hint.setText(
-                "The destination must be on a different physical drive from the source."
+                "Use a separate physical device. This check compares drive letters and cannot detect partitions on the same physical disk."
             )
             self.scan_btn.setText("Start recovery")
 
@@ -606,8 +606,10 @@ class RecoverKit(QMainWindow):
         if not destination_text:
             QMessageBox.warning(self, "Destination required", "Choose a recovery destination folder.")
             return
-        destination = Path(destination_text)
+        destination = Path(destination_text).expanduser().resolve()
         try:
+            if not raw and not destination.drive:
+                raise OSError("Choose an absolute recovery folder on a mounted drive, such as E:\\Recovered.")
             destination.mkdir(parents=True, exist_ok=True)
             if not destination.is_dir():
                 raise OSError("The selected destination is not a folder.")
@@ -639,7 +641,13 @@ class RecoverKit(QMainWindow):
             if image_path == output_path or image_path in output_path.parents:
                 QMessageBox.critical(self, "Unsafe destination", "Choose a separate output folder.")
                 return
-            patterns = []
+            if image_path.drive and output_path.drive and image_path.drive.casefold() == output_path.drive.casefold():
+                QMessageBox.critical(
+                    self, "Unsafe destination",
+                    "Choose an output folder on a different drive from the disk-image file."
+                )
+                return
+            patterns = self.filters.text().split()
             selected_mode = "Raw sector carve"
 
         self.log.clear()
@@ -662,7 +670,6 @@ class RecoverKit(QMainWindow):
         )
         self.worker.output.connect(self.log.appendPlainText)
         self.worker.finished_code.connect(self.recovery_done)
-        self.worker.preview_ready.connect(self._preview_newly_recovered)
         self.worker.progress.connect(self.progress.setValue)
         self.worker.summary.connect(self._recovery_summary)
         self.worker.start()
@@ -698,12 +705,24 @@ class RecoverKit(QMainWindow):
             self.metric_results.setText("0")
             return
         try:
-            files = [path for path in destination.rglob("*") if path.is_file()]
+            files = []
+            for candidate in destination.rglob("*"):
+                try:
+                    if candidate.is_file():
+                        files.append(candidate)
+                except OSError:
+                    continue
         except OSError as exc:
             self.log.appendPlainText(f"Could not index output folder: {exc}")
             return
 
-        self._all_result_paths = sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
+        def modified_time(candidate: Path) -> float:
+            try:
+                return candidate.stat().st_mtime
+            except OSError:
+                return 0.0
+
+        self._all_result_paths = sorted(files, key=modified_time, reverse=True)
         self.apply_result_filters()
         self.log.appendPlainText(f"Indexed {len(self._all_result_paths):,} files in {destination}.")
 
