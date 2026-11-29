@@ -58,7 +58,16 @@ class RecoveryWorker(QThread):
                         f"{name}: {count}" for name, count in live.items()
                     ))
                 candidates = carve(data)
-                self.output.emit(f"Found {len(candidates):,} file candidates.")
+                raw_tokens = [token.strip().lower() for token in " ".join(self.patterns).replace(",", " ").split()]
+                if raw_tokens and not any(token in {"*", "*.*"} for token in raw_tokens):
+                    wanted = {Path(token.replace("*", "").replace("?", "")).suffix.lower() for token in raw_tokens}
+                    wanted.discard("")
+                    if ".jpeg" in wanted:
+                        wanted.add(".jpg")
+                    if wanted.intersection({".docx", ".pptx", ".xlsx"}):
+                        wanted.add(".zip")
+                    candidates = [item for item in candidates if item["extension"].lower() in wanted]
+                self.output.emit(f"Found {len(candidates):,} file candidates after applying the type filter.")
                 total = max(len(candidates), 1)
                 for idx, candidate in enumerate(candidates):
                     out_path = self.destination / f"recovered_{idx + 1:04d}{candidate['extension']}"
@@ -673,10 +682,6 @@ class RecoverKit(QMainWindow):
         self.worker.progress.connect(self.progress.setValue)
         self.worker.summary.connect(self._recovery_summary)
         self.worker.start()
-
-    def _preview_newly_recovered(self, path: str):
-        # Keep preview responsive during raw carving; final results are indexed after completion.
-        self.preview.load_file(path)
 
     def _recovery_summary(self, saved: int, failed: int):
         self.metric_results.setText(str(saved))
