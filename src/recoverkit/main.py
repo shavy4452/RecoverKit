@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QThread, Signal, QUrl
 from PySide6.QtGui import QFont, QDesktopServices
 from PySide6.QtWidgets import (
-    QApplication, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout,
+    QApplication, QComboBox, QDialog, QFileDialog, QFrame, QGridLayout, QScrollArea,
     QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow, QMessageBox,
     QPushButton, QPlainTextEdit, QProgressBar, QTabWidget, QVBoxLayout,
     QWidget, QSplitter, QSizePolicy, QTableWidget, QTableWidgetItem,
@@ -113,6 +113,7 @@ class RecoverKit(QMainWindow):
         self._apply_theme()
 
         root = QWidget()
+        root.setObjectName("appRoot")
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
         layout.setContentsMargins(24, 20, 24, 16)
@@ -176,10 +177,13 @@ class RecoverKit(QMainWindow):
 
     def _apply_theme(self):
         self.setStyleSheet("""
-            QMainWindow, QWidget {
-                background: #0a1020; color: #e8edf8;
-                font-family: 'Segoe UI'; font-size: 10pt;
+            QMainWindow { background: #0a1020; }
+            QWidget {
+                color: #e8edf8; font-family: 'Segoe UI'; font-size: 10pt;
             }
+            QWidget#appRoot { background: #0a1020; }
+            QScrollArea { border: 0; background: transparent; }
+            QScrollArea > QWidget > QWidget { background: transparent; }
             QFrame#hero { background: #111d35; border: 1px solid #253b63; border-radius: 15px; }
             QFrame#panel { background: #101a2e; border: 1px solid #243653; border-radius: 13px; }
             QLabel#appTitle { color: #f4f7ff; font-size: 25pt; font-weight: 800; }
@@ -467,10 +471,33 @@ class RecoverKit(QMainWindow):
         activity_box.addWidget(self.clear_log_btn, 0, Qt.AlignmentFlag.AlignRight)
         right_layout.addWidget(activity_frame)
 
-        content.addWidget(left)
+        # The setup column can be taller than the available viewport on laptop displays.
+        # Put it in a scroll area instead of allowing controls to be clipped.
+        left_scroll = QScrollArea()
+        left_scroll.setWidgetResizable(True)
+        left_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        left_scroll.setWidget(left)
+        left_scroll.setMinimumWidth(320)
+        right.setMinimumWidth(620)
+
+        # Give the results browser most of the vertical space; keep activity compact.
+        results_frame.setMinimumHeight(330)
+        activity_frame.setMinimumHeight(125)
+        activity_frame.setMaximumHeight(185)
+        vertical_results = QSplitter(Qt.Orientation.Vertical)
+        vertical_results.setChildrenCollapsible(False)
+        vertical_results.addWidget(results_frame)
+        vertical_results.addWidget(activity_frame)
+        vertical_results.setStretchFactor(0, 8)
+        vertical_results.setStretchFactor(1, 2)
+        vertical_results.setSizes([620, 150])
+        right_layout.addWidget(vertical_results, 1)
+
+        content.addWidget(left_scroll)
         content.addWidget(right)
-        content.setStretchFactor(0, 3)
+        content.setStretchFactor(0, 4)
         content.setStretchFactor(1, 8)
+        content.setSizes([390, 1050])
         outer.addWidget(content, 1)
         self._refresh_recovery_summary()
         return page
